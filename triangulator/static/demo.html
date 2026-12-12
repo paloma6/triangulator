@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Triangulator — démo</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a65;
+    --line: #2f6f8f; --fill: rgba(47, 111, 143, 0.08); --point: #c8553d;
+    --border: #dddbd3; --error: #b3261e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; flex-direction: column; align-items: center; padding: 24px 16px;
+  }
+  header { width: min(960px, 100%); margin-bottom: 16px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  header p { margin: 0; color: var(--muted); }
+  .toolbar {
+    width: min(960px, 100%); display: flex; flex-wrap: wrap; gap: 8px;
+    align-items: center; margin-bottom: 12px;
+  }
+  button, select {
+    font: inherit; padding: 7px 14px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--panel); color: var(--ink);
+  }
+  button:hover, select:hover { border-color: var(--line); }
+  button.primary { background: var(--line); border-color: var(--line); color: #fff; }
+  label.toggle { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+  .stats { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+  canvas {
+    width: min(960px, 100%); aspect-ratio: 16 / 10; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 12px; cursor: crosshair;
+    touch-action: none;
+  }
+  #message { width: min(960px, 100%); min-height: 1.5em; margin-top: 8px; color: var(--muted); }
+  #message.error { color: var(--error); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Triangulator — démo</h1>
+  <p>Cliquez dans la zone pour ajouter des points : la triangulation de Delaunay est recalculée par le serveur à chaque ajout.</p>
+</header>
+
+<div class="toolbar">
+  <select id="count" aria-label="Nombre de points aléatoires">
+    <option value="20">20 points</option>
+    <option value="100" selected>100 points</option>
+    <option value="500">500 points</option>
+    <option value="2000">2 000 points</option>
+  </select>
+  <button id="random" class="primary" type="button">Points aléatoires</button>
+  <button id="grid" type="button">Grille</button>
+  <button id="circle" type="button">Cercle</button>
+  <button id="clear" type="button">Effacer</button>
+  <label class="toggle"><input id="circles" type="checkbox"> Cercles circonscrits</label>
+  <span class="stats" id="stats">0 point · 0 triangle</span>
+</div>
+
+<canvas id="canvas"></canvas>
+<div id="message" role="status"></div>
+
+<script>
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+const stats = document.getElementById("stats");
+const message = document.getElementById("message");
+const showCircles = document.getElementById("circles");
+
+let points = [];      // en coordonnées CSS (pixels affichés)
+let triangles = [];
+let requestId = 0;    // pour ignorer les réponses arrivées dans le désordre
+
+function resize() {
+  const ratio = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = Math.round(rect.width * ratio);
+  canvas.height = Math.round(rect.height * ratio);
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  draw();
+}
+
+function size() {
+  const rect = canvas.getBoundingClientRect();
+  return { width: rect.width, height: rect.height };
+}
+
+function circumcircle(a, b, c) {
+  const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+  const sa = a[0] ** 2 + a[1] ** 2, sb = b[0] ** 2 + b[1] ** 2, sc = c[0] ** 2 + c[1] ** 2;
+  const x = (sa * (b[1] - c[1]) + sb * (c[1] - a[1]) + sc * (a[1] - b[1])) / d;
+  const y = (sa * (c[0] - b[0]) + sb * (a[0] - c[0]) + sc * (b[0] - a[0])) / d;
+  return { x, y, r: Math.hypot(a[0] - x, a[1] - y) };
+}
+
+function draw() {
+  const { width, height } = size();
+  ctx.clearRect(0, 0, width, height);
+
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = "#2f6f8f";
+  ctx.fillStyle = "rgba(47, 111, 143, 0.08)";
+  for (const [i, j, k] of triangles) {
+    const a = points[i], b = points[j], c = points[k];
+    ctx.beginPath();
+    ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  if (showCircles.checked && triangles.length <= 300) {
+    ctx.strokeStyle = "rgba(200, 85, 61, 0.25)";
+    for (const [i, j, k] of triangles) {
+      const { x, y, r } = circumcircle(points[i], points[j], points[k]);
+      if (!isFinite(r)) continue;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+  }
+
+  const radius = points.length > 500 ? 1.5 : 3;
+  ctx.fillStyle = "#c8553d";
+  for (const [x, y] of points) {
+    ctx.beginPath();
+    ctx.arc(x, y, radius, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+
+  const p = points.length, t = triangles.length;
+  stats.textContent = `${p} point${p > 1 ? "s" : ""} · ${t} triangle${t > 1 ? "s" : ""}`;
+}
+
+function setMessage(text, isError = false) {
+  message.textContent = text;
+  message.className = isError ? "error" : "";
+}
+
+async function triangulate() {
+  const id = ++requestId;
+  if (points.length < 3) {
+    triangles = [];
+    draw();
+    setMessage(points.length ? "Ajoutez au moins 3 points." : "");
+    return;
+  }
+  const start = performance.now();
+  try {
+    const response = await fetch("/demo/triangulation", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ points }),
+    });
+    const body = await response.json();
+    if (id !== requestId) return;
+    if (!response.ok) throw new Error(body.message || `erreur ${response.status}`);
+    triangles = body.triangles;
+    draw();
+    const ms = Math.round(performance.now() - start);
+    setMessage(triangles.length ? `Calculé en ${ms} ms (aller-retour serveur compris).`
+                                : "Points alignés : aucun triangle possible.");
+  } catch (error) {
+    if (id !== requestId) return;
+    setMessage(`Erreur : ${error.message}`, true);
+  }
+}
+
+function setPoints(newPoints) {
+  points = newPoints;
+  triangles = [];
+  draw();
+  triangulate();
+}
+
+canvas.addEventListener("pointerdown", (event) => {
+  const rect = canvas.getBoundingClientRect();
+  points.push([event.clientX - rect.left, event.clientY - rect.top]);
+  draw();
+  triangulate();
+});
+
+function margin() { return 24; }
+
+document.getElementById("random").addEventListener("click", () => {
+  const { width, height } = size(), m = margin();
+  const n = Number(document.getElementById("count").value);
+  setPoints(Array.from({ length: n }, () => [
+    m + Math.random() * (width - 2 * m), m + Math.random() * (height - 2 * m),
+  ]));
+});
+
+document.getElementById("grid").addEventListener("click", () => {
+  const { width, height } = size(), m = margin();
+  const n = Number(document.getElementById("count").value);
+  const cols = Math.max(2, Math.round(Math.sqrt(n * width / height)));
+  const rows = Math.max(2, Math.round(n / cols));
+  const result = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      result.push([m + c * (width - 2 * m) / (cols - 1), m + r * (height - 2 * m) / (rows - 1)]);
+    }
+  }
+  setPoints(result);
+});
+
+document.getElementById("circle").addEventListener("click", () => {
+  const { width, height } = size();
+  const n = Number(document.getElementById("count").value);
+  const radius = Math.min(width, height) / 2 - margin();
+  setPoints(Array.from({ length: n }, (_, k) => [
+    width / 2 + radius * Math.cos(2 * Math.PI * k / n),
+    height / 2 + radius * Math.sin(2 * Math.PI * k / n),
+  ]));
+});
+
+document.getElementById("clear").addEventListener("click", () => {
+  setPoints([]);
+});
+
+showCircles.addEventListener("change", draw);
+window.addEventListener("resize", resize);
+resize();
+</script>
+</body>
+</html>

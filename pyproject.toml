@@ -1,0 +1,27 @@
+[tool.ruff.lint]
+select = [
+    "D",
+    "E",
+    "F",
+    "UP",
+    "B",
+    "SIM",
+    "I",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--strict-markers"
+markers = [
+    "perf: tests de performance (exclus de make unit_test)",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["triangulator"]
+# Point d'entrée du serveur (simple lancement de Flask), non testé unitairement.
+omit = ["triangulator/__main__.py"]
+
+[tool.coverage.report]
+show_missing = true
